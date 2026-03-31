@@ -216,15 +216,16 @@ const buildRerolledDice = (
   return rerolledDice
 }
 
-const getLockedDynamiteIndexes = (dice: DieFace[], currentPlayer: Player): number[] => {
+const getLockedDiceIndexes = (dice: DieFace[], currentPlayer: Player): number[] => {
   const canRerollDynamite = currentPlayer.character.id === 'black-jack'
-  if (canRerollDynamite) {
-    return []
-  }
 
   return dice
     .map((face, index) => ({ face, index }))
-    .filter((item) => item.face === 'DYNAMITE')
+    .filter((item) => {
+      if (item.face === 'ARROW') return true
+      if (item.face === 'DYNAMITE' && !canRerollDynamite) return true
+      return false
+    })
     .map((item) => item.index)
 }
 
@@ -292,7 +293,7 @@ const resolveDieEffect = (
 ): void => {
   switch (die) {
     case 'ARROW':
-      applyArrowEffect(state, currentPlayer, logs)
+      // Arrows are immediately resolved on roll.
       break
     case 'DAMAGE_1':
       applyDamageOneEffect(state, currentPlayer, logs)
@@ -495,11 +496,40 @@ export const rollTurnDice = (
   nextState.turn.dice = rerolledDice
   nextState.turn.rollNumber = nextRollNumber
   const currentPlayer = nextState.players[nextState.turn.currentPlayerIndex]
-  nextState.turn.lockedDiceIndexes = getLockedDynamiteIndexes(rerolledDice, currentPlayer)
+  nextState.turn.lockedDiceIndexes = getLockedDiceIndexes(rerolledDice, currentPlayer)
   nextState.turn.resolvedDiceIndexes = []
   nextState.turn.gatlingTriggered = false
 
   logs.push(`Roll ${nextRollNumber}: ${rerolledDice.join(', ')}`)
+
+  let newArrowsCount = 0
+  for (let index = 0; index < nextState.dicePerTurn; index += 1) {
+    const forceRoll = state.turn.rollNumber === 0
+    const isLocked = state.turn.lockedDiceIndexes.includes(index)
+    const shouldReroll = forceRoll || rerollSet.size === 0 || rerollSet.has(index)
+    const wasRolled = !isLocked && shouldReroll
+
+    if (wasRolled && rerolledDice[index] === 'ARROW') {
+      newArrowsCount += 1
+    }
+  }
+
+  for (let i = 0; i < newArrowsCount; i += 1) {
+    applyArrowEffect(nextState, currentPlayer, logs)
+  }
+
+  const result = getGameResult(nextState)
+  if (result) {
+    nextState.status = 'GAME_OVER'
+    nextState.result = result
+    nextState.turn.log = [...nextState.turn.log, ...logs, `Game Over: ${result.reason}`]
+    return nextState
+  }
+
+  if (!currentPlayer.isAlive) {
+    nextState.turn.log = [...nextState.turn.log, ...logs]
+    return finishTurn(nextState, [])
+  }
 
   const dynamiteCount = rerolledDice.filter((face) => face === 'DYNAMITE').length
   if (dynamiteCount >= 3) {

@@ -50,10 +50,18 @@ function App() {
   const prevArrowPoolRef = useRef(gameState.arrowPool)
   const prevResolvedRef = useRef(gameState.turn.resolvedDiceIndexes)
 
+  const hasDiceToReroll = gameState.turn.dice.some((die, index) => {
+    if (die === 'DYNAMITE' || die === 'ARROW') return false
+    return !selectedDiceIndexes.includes(index) && !gameState.turn.lockedDiceIndexes.includes(index)
+  })
+
+  // Determine if rolling is possible right now (considering game limits and die selection)
+  const effectiveCanRollNow = canRollNow && hasDiceToReroll
+
   const rollButtonLabel =
     gameState.turn.rollNumber === 0
       ? 'ROLL DICE'
-      : canRollNow
+      : effectiveCanRollNow
         ? `REROLL (${gameState.turn.maxRolls - gameState.turn.rollNumber} LEFT)`
         : 'RESOLVE'
 
@@ -62,6 +70,15 @@ function App() {
   const [displayPot, setDisplayPot] = useState(potTotal)
   const [reelStrips, setReelStrips] = useState<string[][]>([])
   const lastLogs = gameState.turn.log.slice(-4).reverse()
+
+  type FloatingTextMsg = { id: string; playerId: string; text: string; type: 'damage' | 'heal' }
+  const [floatingTexts, setFloatingTexts] = useState<FloatingTextMsg[]>([])
+  const [showIndianAttack, setShowIndianAttack] = useState(false)
+  const [showExplosion, setShowExplosion] = useState(false)
+  const [turnBanner, setTurnBanner] = useState<string | null>(null)
+  const [turnEndReason, setTurnEndReason] = useState<string | null>(null)
+  const prevPlayerIndexRef = useRef(gameState.turn.currentPlayerIndex)
+  const wasDynamiteBustRef = useRef(false)
 
   useEffect(() => {
     selectedDiceRef.current = selectedDiceIndexes
@@ -147,6 +164,9 @@ function App() {
           duration: 600,
           easing: 'easeOutQuad'
         })
+        const fid = Math.random().toString(36)
+        setFloatingTexts(prev => [...prev, { id: fid, playerId: player.id, text: `-${prevPlayer.life - player.life}`, type: 'damage' }])
+        setTimeout(() => setFloatingTexts(prev => prev.filter(t => t.id !== fid)), 1500)
       }
       
       if (player.life > prevPlayer.life) {
@@ -155,6 +175,9 @@ function App() {
           duration: 400,
           easing: 'easeOutQuad'
         })
+        const fid = Math.random().toString(36)
+        setFloatingTexts(prev => [...prev, { id: fid, playerId: player.id, text: `+${player.life - prevPlayer.life}`, type: 'heal' }])
+        setTimeout(() => setFloatingTexts(prev => prev.filter(t => t.id !== fid)), 1500)
       }
 
       const chipsTarget = `[data-player-id="${player.id}"] .chips span:first-child, [data-player-id="${player.id}"] .arrow-chip`
@@ -182,7 +205,9 @@ function App() {
         duration: 400,
         easing: 'easeOutQuad'
       })
-    } else if (currentPool > prevPool && currentPool === gameState.maxArrowPool) {
+    } else if (currentPool > prevPool && currentPool === gameState.maxArrowPool && gameState.turn.rollNumber > 0) {
+      setShowIndianAttack(true)
+      setTimeout(() => setShowIndianAttack(false), 2000)
       animate('.effect-card', {
         backgroundColor: ['#f8f6f2', '#fceded', '#f8f6f2'],
         scale: [1, 1.1, 1],
@@ -214,6 +239,42 @@ function App() {
     prevResolvedRef.current = currentResolved
   }, [gameState.turn.resolvedDiceIndexes])
 
+  // Explosion Detonation Sequence
+  useEffect(() => {
+    if (gameState.turn.bustedByDynamite) {
+      wasDynamiteBustRef.current = true
+
+      // 1. Visually lock and agitate the dynamites
+      animate('.locked-dynamite', {
+        scale: [1, 1.4, 1.4],
+        filter: ['brightness(1)', 'brightness(1.5)', 'brightness(1)'],
+        duration: 1500,
+        easing: 'easeInOutQuad'
+      })
+      
+      const layout = document.querySelector('.layout') as HTMLElement
+      if (layout) layout.classList.add('screen-shake')
+
+      // 2. Trigger blast mid-way
+      const blastTimer = setTimeout(() => {
+        setShowExplosion(true)
+      }, 700)
+
+      // 3. Remove CSS, Clean overlay, Transition Turn
+      const cleanupTimer = setTimeout(() => {
+        if (layout) layout.classList.remove('screen-shake')
+        setShowExplosion(false)
+        resolveSelectedDice() // End the turn automatically
+      }, 1900)
+
+      return () => {
+        clearTimeout(blastTimer)
+        clearTimeout(cleanupTimer)
+        if (layout) layout.classList.remove('screen-shake')
+      }
+    }
+  }, [gameState.turn.bustedByDynamite]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const container = logFeedRef.current
     if (!container) {
@@ -228,6 +289,46 @@ function App() {
       duration: 420,
     })
   }, [lastLogs])
+
+  // Two-phase turn transition: Reason → Next Turn
+  useEffect(() => {
+    const prevIndex = prevPlayerIndexRef.current
+    const currentIndex = gameState.turn.currentPlayerIndex
+    const timers: ReturnType<typeof setTimeout>[] = []
+
+    if (prevIndex !== currentIndex && gameState.status === 'IN_PROGRESS') {
+      const nextPlayer = gameState.players[currentIndex]
+      if (!nextPlayer) { prevPlayerIndexRef.current = currentIndex; return }
+
+      const skipReason = wasDynamiteBustRef.current
+      wasDynamiteBustRef.current = false
+
+      if (skipReason) {
+        // Dynamite explosion already shown — go straight to banner
+        setTurnBanner(nextPlayer.name)
+        timers.push(setTimeout(() => setTurnBanner(null), 2000))
+      } else {
+        // Phase 1: Show reason (last meaningful log entry)
+        const logs = gameState.turn.log
+        const reason = logs.filter(l => !l.startsWith('Game started') && !l.startsWith('Roll ')).slice(-1)[0] || 'Dice Resolved'
+        setTurnEndReason(reason)
+
+        // Phase 2: After 1.5s, swap to next-turn banner
+        timers.push(setTimeout(() => {
+          setTurnEndReason(null)
+          setTurnBanner(nextPlayer.name)
+        }, 1500))
+
+        // Phase 3: Clear banner
+        timers.push(setTimeout(() => {
+          setTurnBanner(null)
+        }, 3500))
+      }
+    }
+
+    prevPlayerIndexRef.current = currentIndex
+    return () => timers.forEach(clearTimeout)
+  }, [gameState.turn.currentPlayerIndex, gameState.status, gameState.players, gameState.turn.log])
 
   useEffect(() => {
     const container = occupancyRef.current
@@ -293,7 +394,10 @@ function App() {
                 .filter((player) => player.id !== currentPlayer.id)
                 .slice(0, 2)
                 .map((player) => (
-                  <div key={player.id} className="opponent-card" data-player-id={player.id}>
+                  <div key={player.id} className="opponent-card" data-player-id={player.id} style={{ position: 'relative' }}>
+                    {floatingTexts.filter(t => t.playerId === player.id).map(t => (
+                      <span key={t.id} className={`floating-text ${t.type}`}>{t.text}</span>
+                    ))}
                     <p>{player.name}</p>
                     <small>{player.revealedRole ? player.role : 'HIDDEN ROLE'}</small>
                   </div>
@@ -306,7 +410,7 @@ function App() {
                 <button
                   key={`${die}-${index}`}
                   type="button"
-                  className={`die-card ${gameState.turn.lockedDiceIndexes.includes(index) ? 'locked' : ''} ${selectedDiceIndexes.includes(index) ? 'selected' : ''} ${gameState.turn.resolvedDiceIndexes.includes(index) ? 'resolved' : ''}`}
+                  className={`die-card ${gameState.turn.lockedDiceIndexes.includes(index) ? (die === 'DYNAMITE' ? 'locked-dynamite' : die === 'ARROW' ? 'locked-arrow' : 'locked') : ''} ${selectedDiceIndexes.includes(index) ? 'selected' : ''} ${gameState.turn.resolvedDiceIndexes.includes(index) ? 'resolved' : ''}`}
                   onClick={() => onDieClick(index)}
                   data-index={index}
                   disabled={
@@ -332,14 +436,18 @@ function App() {
             </div>
 
             <div className="table-actions">
-              <button onClick={canRollNow ? rollDice : resolveSelectedDice}>
+              <button onClick={effectiveCanRollNow ? rollDice : resolveSelectedDice}>
                 {rollButtonLabel}
               </button>
               <button onClick={resetGame}>NEW GAME</button>
             </div>
         </div>
 
-          <div className="player-main-card" data-player-id={currentPlayer.id}>
+          <div className={`player-main-card ${gameState.status === 'IN_PROGRESS' ? 'active-player' : ''}`} data-player-id={currentPlayer.id} style={{position: 'relative'}}>
+            {gameState.status === 'IN_PROGRESS' && <div className="active-badge">YOUR TURN</div>}
+            {floatingTexts.filter(t => t.playerId === currentPlayer.id).map(t => (
+              <span key={t.id} className={`floating-text ${t.type}`}>{t.text}</span>
+            ))}
             <div className="portrait" aria-hidden="true">★</div>
             <div className="player-main-content">
               <small>THE SHERIFF</small>
@@ -368,7 +476,11 @@ function App() {
                   key={player.id}
                   className={`occupancy-item ${player.id === currentPlayer.id ? 'active' : ''}`}
                   data-player-id={player.id}
+                  style={{ position: 'relative' }}
                 >
+                  {floatingTexts.filter(t => t.playerId === player.id).map(t => (
+                    <span key={t.id} className={`floating-text ${t.type}`}>{t.text}</span>
+                  ))}
                   <div>
                     <strong>{player.name}</strong>
                     <p>{player.revealedRole ? player.role : 'HIDDEN ROLE'}</p>
@@ -396,6 +508,54 @@ function App() {
         <p>Status: {gameState.status}</p>
         <p>Pool de flechas: {gameState.arrowPool}</p>
       </section>
+
+      {showIndianAttack && (
+        <div className="indian-attack-overlay">
+          <h1>Indian Attack!</h1>
+        </div>
+      )}
+
+      {showExplosion && (
+        <div className="explosion-overlay" />
+      )}
+
+      {turnEndReason && (
+        <div className="turn-banner-overlay">
+          <div className="turn-banner-card">
+            <p className="turn-banner-label">TURN ENDED</p>
+            <h2 className="turn-banner-name turn-banner-reason">{turnEndReason}</h2>
+          </div>
+        </div>
+      )}
+
+      {turnBanner && (
+        <div className="turn-banner-overlay">
+          <div className="turn-banner-card">
+            <p className="turn-banner-label">NEXT TURN</p>
+            <h2 className="turn-banner-name">{turnBanner}</h2>
+          </div>
+        </div>
+      )}
+
+      {gameState.status === 'GAME_OVER' && gameState.result && (
+        <div className="game-over-overlay">
+          <div className="game-over-card">
+            <p className="result-label">Game Over</p>
+            <h2 className={`result-winner ${gameState.result.winner.toLowerCase()}`}>
+              {gameState.result.winner === 'LAW'
+                ? 'The Law Wins'
+                : gameState.result.winner === 'OUTLAWS'
+                  ? 'The Outlaws Win'
+                  : 'The Renegade Wins'}
+            </h2>
+            <hr className="result-divider" />
+            <p className="result-reason">{gameState.result.reason}</p>
+            <button className="play-again-btn" onClick={resetGame}>
+              PLAY AGAIN
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

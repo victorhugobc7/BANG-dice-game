@@ -92,8 +92,15 @@ export const useBangGame = () => {
       gameState.turn.dice.length === 0 &&
       canExecuteRoll(gameState)
     ) {
-      setSelectedDiceIndexes([])
-      setGameState((current) => executeRoll(current))
+      const isFirstTurn = gameState.turn.log.length <= 1
+      const delay = isFirstTurn ? 0 : 3600
+
+      const timer = setTimeout(() => {
+        setSelectedDiceIndexes([])
+        setGameState((current) => executeRoll(current))
+      }, delay)
+
+      return () => clearTimeout(timer)
     }
   }, [gameState])
 
