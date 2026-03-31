@@ -1,0 +1,50 @@
+:root {
+  --text: #4e5c56;
+  --text-h: #173f33;
+  --bg: #f3f0e9;
+  --border: #e4dccf;
+  --code-bg: #f8f6f1;
+  --accent: #2f7059;
+  --accent-bg: rgba(47, 112, 89, 0.12);
+  --accent-border: rgba(47, 112, 89, 0.38);
+  --shadow: rgba(35, 32, 24, 0.18) 0 15px 28px -18px;
+
+  --sans: 'Trebuchet MS', 'Segoe UI', sans-serif;
+  --heading: 'Palatino Linotype', Georgia, serif;
+  --mono: 'Consolas', 'Courier New', monospace;
+
+  font: 16px/145% var(--sans);
+  letter-spacing: 0.12px;
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  min-height: 100svh;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+}
+
+h1,
+h2 {
+  font-family: var(--heading);
+  font-weight: 700;
+  color: var(--text-h);
+}
+
+h1 {
+  letter-spacing: -0.03em;
+}
+h2 {
+  margin: 0;
+}
+p {
+  margin: 0;
+}
